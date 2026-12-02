@@ -41,6 +41,16 @@ class DependencyTracker;
 namespace RendererDummy {
 
 class MaterialStorage : public RendererMaterialStorage {
+public:
+	enum CanvasBlendMode {
+		CANVAS_BLEND_MODE_MIX,
+		CANVAS_BLEND_MODE_ADD,
+		CANVAS_BLEND_MODE_SUB,
+		CANVAS_BLEND_MODE_MUL,
+		CANVAS_BLEND_MODE_PREMULT_ALPHA,
+		CANVAS_BLEND_MODE_DISABLED,
+	};
+
 private:
 	static MaterialStorage *singleton;
 
@@ -48,6 +58,8 @@ private:
 
 	struct DummyShader {
 		HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> uniforms;
+		// The blend_* render mode of a canvas_item shader, for CPU renderers built on this storage.
+		CanvasBlendMode canvas_blend_mode = CANVAS_BLEND_MODE_MIX;
 	};
 
 	mutable RID_Owner<DummyShader, true> shader_owner;
@@ -64,6 +76,9 @@ private:
 
 public:
 	static MaterialStorage *get_singleton() { return singleton; }
+
+	// The blend mode of a material's canvas_item shader (mix when it has none).
+	CanvasBlendMode material_get_canvas_blend_mode(RID p_material) const;
 
 	MaterialStorage();
 	~MaterialStorage();

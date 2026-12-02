@@ -71,7 +71,7 @@ static _FORCE_INLINE_ uint32_t _modulate(uint32_t p_texel, const FixedColor &p_c
 	return r | (g << 8) | (b << 16) | (a << 24);
 }
 
-static _FORCE_INLINE_ void _blend_pixel(uint32_t &r_dst, uint32_t p_src, bool p_transparent) {
+static _FORCE_INLINE_ void _blend_pixel_mix(uint32_t &r_dst, uint32_t p_src, bool p_transparent) {
 	const uint32_t src_a = p_src >> 24;
 	if (src_a == 0) {
 		return;
@@ -96,6 +96,74 @@ static _FORCE_INLINE_ void _blend_pixel(uint32_t &r_dst, uint32_t p_src, bool p_
 		a = src_a + ((dst_part + 0x80 + (dst_part >> 8)) >> 8);
 	}
 	r_dst = rb | (g << 8) | (a << 24);
+}
+
+static _FORCE_INLINE_ uint32_t _div255(uint32_t p_value) {
+	return (p_value + 128 + (p_value >> 8)) >> 8;
+}
+
+// The other blend modes, with the same equations as the GL renderers: add and subtract weigh the source by its alpha,
+// multiply ignores it, premultiplied alpha adds the source as it is. Opaque targets keep their alpha.
+static void _blend_pixel_other(uint32_t &r_dst, uint32_t p_src, bool p_transparent, RendererDummy::MaterialStorage::CanvasBlendMode p_blend) {
+	using Mode = RendererDummy::MaterialStorage::CanvasBlendMode;
+	const uint32_t dst = r_dst;
+	const uint32_t src_a = p_src >> 24;
+	const uint32_t dst_a = dst >> 24;
+	uint32_t out_a = dst_a;
+	uint32_t out = 0;
+	switch (p_blend) {
+		case Mode::CANVAS_BLEND_MODE_ADD:
+		case Mode::CANVAS_BLEND_MODE_SUB: {
+			if (src_a == 0) {
+				return;
+			}
+			const bool add = p_blend == Mode::CANVAS_BLEND_MODE_ADD;
+			for (int shift = 0; shift < 24; shift += 8) {
+				const int s = (int)_div255(((p_src >> shift) & 0xFF) * src_a);
+				const int d = (dst >> shift) & 0xFF;
+				out |= (uint32_t)CLAMP(add ? d + s : d - s, 0, 255) << shift;
+			}
+			if (p_transparent) {
+				out_a = add ? MIN(dst_a + _div255(src_a * src_a), 255u) : (uint32_t)MAX((int)dst_a - (int)_div255(src_a * src_a), 0);
+			}
+		} break;
+		case Mode::CANVAS_BLEND_MODE_MUL: {
+			for (int shift = 0; shift < 24; shift += 8) {
+				out |= _div255(((p_src >> shift) & 0xFF) * ((dst >> shift) & 0xFF)) << shift;
+			}
+			if (p_transparent) {
+				out_a = _div255(src_a * dst_a);
+			}
+		} break;
+		case Mode::CANVAS_BLEND_MODE_PREMULT_ALPHA: {
+			const uint32_t inv_a = 255 - src_a;
+			for (int shift = 0; shift < 24; shift += 8) {
+				out |= MIN(((p_src >> shift) & 0xFF) + _div255(((dst >> shift) & 0xFF) * inv_a), 255u) << shift;
+			}
+			if (p_transparent) {
+				out_a = MIN(src_a + _div255(dst_a * inv_a), 255u);
+			}
+		} break;
+		case Mode::CANVAS_BLEND_MODE_DISABLED: {
+			out = p_src & 0xFFFFFF;
+			if (p_transparent) {
+				out_a = src_a;
+			}
+		} break;
+		default: {
+			_blend_pixel_mix(r_dst, p_src, p_transparent);
+			return;
+		}
+	}
+	r_dst = out | (out_a << 24);
+}
+
+static _FORCE_INLINE_ void _blend_pixel(uint32_t &r_dst, uint32_t p_src, bool p_transparent, RendererDummy::MaterialStorage::CanvasBlendMode p_blend) {
+	if (likely(p_blend == RendererDummy::MaterialStorage::CANVAS_BLEND_MODE_MIX)) {
+		_blend_pixel_mix(r_dst, p_src, p_transparent);
+	} else {
+		_blend_pixel_other(r_dst, p_src, p_transparent, p_blend);
+	}
 }
 
 // Linear interpolation of two pixels with p_weight in 0..256, two channels per multiplication.
@@ -341,7 +409,7 @@ void RasterizerCanvasSoftware::_draw_triangle(const Target &p_target, const Vert
 			}
 
 			const uint32_t texel = textured ? sampler.sample(u, v) : 0xFFFFFFFF;
-			_blend_pixel(row[x], modulate.is_white() ? texel : _modulate(texel, modulate), p_target.transparent);
+			_blend_pixel(row[x], modulate.is_white() ? texel : _modulate(texel, modulate), p_target.transparent, p_target.blend);
 		}
 	}
 }
@@ -357,7 +425,7 @@ void RasterizerCanvasSoftware::_draw_point(const Target &p_target, const Vertex 
 		const FixedSampler sampler = _prepare_sampler(p_sampler.image, p_sampler.linear, p_sampler.repeat, p_sampler.use_clip_rect, p_sampler.clip_rect);
 		texel = sampler.sample(_to_fixed_coord(p_point.uv.x * p_sampler.image->width), _to_fixed_coord(p_point.uv.y * p_sampler.image->height));
 	}
-	_blend_pixel(p_target.image->pixels[y * p_target.image->width + x], _modulate(texel, _to_fixed(p_point.color)), p_target.transparent);
+	_blend_pixel(p_target.image->pixels[y * p_target.image->width + x], _modulate(texel, _to_fixed(p_point.color)), p_target.transparent, p_target.blend);
 }
 
 void RasterizerCanvasSoftware::_draw_line(const Target &p_target, const Vertex &p_from, const Vertex &p_to, const Sampler &p_sampler) {
@@ -411,13 +479,14 @@ void RasterizerCanvasSoftware::_draw_rect(const Target &p_target, const Transfor
 	const int stride = p_target.image->width;
 	const FixedColor modulate = _to_fixed(p_modulate);
 	const bool transparent = p_target.transparent;
+	const BlendMode blend = p_target.blend;
 
 	if (!p_sampler.image) {
 		const uint32_t pixel = _modulate(0xFFFFFFFF, modulate);
 		for (int y = min_y; y <= max_y; y++) {
 			uint32_t *row = pixels + y * stride;
 			for (int x = min_x; x <= max_x; x++) {
-				_blend_pixel(row[x], pixel, transparent);
+				_blend_pixel(row[x], pixel, transparent, blend);
 			}
 		}
 		return;
@@ -463,7 +532,7 @@ void RasterizerCanvasSoftware::_draw_rect(const Target &p_target, const Transfor
 		uint32_t *row = pixels + y * stride;
 		for (int x = min_x; x <= max_x; x++, u += u_step, v += v_step) {
 			const uint32_t texel = row_sampler.sample(u, v);
-			_blend_pixel(row[x], white ? texel : _modulate(texel, modulate), transparent);
+			_blend_pixel(row[x], white ? texel : _modulate(texel, modulate), transparent, blend);
 		}
 	}
 }
@@ -602,6 +671,36 @@ void RasterizerCanvasSoftware::_draw_mesh(const Target &p_target, const Transfor
 	}
 }
 
+void RasterizerCanvasSoftware::_composite_group(SoftwareImage &p_image, bool p_transparent, const DrawRecord &p_owner, const Rect2i &p_rect) {
+	const Rect2i area = p_rect.intersection(p_owner.bounds);
+	if (area.size.x <= 0 || area.size.y <= 0) {
+		return;
+	}
+	const FixedColor modulate = _to_fixed(p_owner.modulate);
+	const bool white = p_owner.modulate.is_equal_approx(Color(1, 1, 1, 1));
+	for (int y = area.position.y; y < area.get_end().y; y++) {
+		const uint32_t *src_row = group_image.pixels.ptr() + y * group_image.width;
+		uint32_t *dst_row = p_image.pixels.ptr() + y * p_image.width;
+		for (int x = area.position.x; x < area.get_end().x; x++) {
+			const uint32_t src = src_row[x];
+			const uint32_t a = src >> 24;
+			if (a == 0) {
+				continue;
+			}
+			// The buffer holds premultiplied colors; the group is blended like any straight alpha texel.
+			uint32_t texel = src;
+			if (a < 255) {
+				const uint32_t half = a >> 1;
+				const uint32_t r = MIN(((src & 0xFF) * 255 + half) / a, 255u);
+				const uint32_t g = MIN((((src >> 8) & 0xFF) * 255 + half) / a, 255u);
+				const uint32_t b = MIN((((src >> 16) & 0xFF) * 255 + half) / a, 255u);
+				texel = r | (g << 8) | (b << 16) | (a << 24);
+			}
+			_blend_pixel(dst_row[x], white ? texel : _modulate(texel, modulate), p_transparent, p_owner.blend);
+		}
+	}
+}
+
 RendererCanvasRender::PolygonID RasterizerCanvasSoftware::request_polygon(const Vector<int> &p_indices, const Vector<Point2> &p_points, const Vector<Color> &p_colors, const Vector<Point2> &p_uvs, const Vector<int> &p_bones, const Vector<float> &p_weights, int p_count) {
 	// TODO: Support skinning with bones and weights.
 	Primitives polygon;
@@ -629,6 +728,7 @@ void RasterizerCanvasSoftware::_draw_item(SoftwareImage &p_image, bool p_transpa
 	target.image = &p_image;
 	target.clip = item_clip;
 	target.transparent = p_transparent;
+	target.blend = p_record.blend;
 
 	auto make_sampler = [&](RID p_texture) {
 		Sampler sampler;
@@ -653,6 +753,10 @@ void RasterizerCanvasSoftware::_draw_item(SoftwareImage &p_image, bool p_transpa
 		switch (c->type) {
 			case Item::Command::TYPE_RECT: {
 				const Item::CommandRect *rect = static_cast<const Item::CommandRect *>(c);
+				if (rect->flags & CANVAS_RECT_IS_GROUP) {
+					// The canvas group's own rect stands for its buffer, composited by _composite_group().
+					break;
+				}
 				Sampler sampler = make_sampler(rect->texture);
 
 				Rect2 dst_rect = rect->rect;
@@ -797,6 +901,7 @@ uint64_t RasterizerCanvasSoftware::_hash_record(const DrawRecord &p_record) cons
 	h = _hash_value(h, p_record.clip);
 	h = _hash_value(h, p_record.linear);
 	h = _hash_value(h, p_record.repeat);
+	h = _hash_value(h, p_record.blend);
 
 	auto hash_texture = [&](RID p_texture) {
 		h = _hash_value(h, p_texture);
@@ -1020,9 +1125,27 @@ void RasterizerCanvasSoftware::flush(RID p_render_target) {
 		stats.clear_usec += now_usec - phase_usec;
 		phase_usec = now_usec;
 
+		const Item *open_group = nullptr;
 		for (const DrawRecord &record : pending.records) {
+			if (!open_group && record.group_owner) {
+				open_group = record.group_owner;
+				if (group_image.width != size.width || group_image.height != size.height) {
+					group_image.resize(size.width, size.height);
+				}
+				for (int y = rect.position.y; y < rect.get_end().y; y++) {
+					memset(group_image.pixels.ptr() + y * size.width + rect.position.x, 0, rect.size.x * sizeof(uint32_t));
+				}
+			}
+			if (open_group && record.item == open_group) {
+				open_group = nullptr;
+				_composite_group(rt->image, rt->is_transparent, record, rect);
+			}
 			if (full || record.bounds.intersects(rect)) {
-				_draw_item(rt->image, rt->is_transparent, record, rect);
+				if (open_group) {
+					_draw_item(group_image, true, record, rect);
+				} else {
+					_draw_item(rt->image, rt->is_transparent, record, rect);
+				}
 				stats.items_drawn++;
 			}
 		}
@@ -1099,6 +1222,11 @@ void RasterizerCanvasSoftware::canvas_render_items(RID p_to_render_target, Item 
 		const RSE::CanvasItemTextureRepeat repeat = ci->texture_repeat == RSE::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT ? p_default_repeat : ci->texture_repeat;
 		record.linear = filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST && filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS && filter != RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS_ANISOTROPIC;
 		record.repeat = repeat != RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED;
+		record.group_owner = ci->canvas_group_owner;
+		const RID material = ci->material_owner ? ci->material_owner->material : ci->material;
+		if (material.is_valid()) {
+			record.blend = RendererDummy::MaterialStorage::get_singleton()->material_get_canvas_blend_mode(material);
+		}
 
 		for (const Item::Command *c = ci->commands; c; c = c->next) {
 			if (c->type == Item::Command::TYPE_CLIP_IGNORE && static_cast<const Item::CommandClipIgnore *>(c)->ignore) {

@@ -186,10 +186,29 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	}
 	ShaderCompiler::IdentifierActions actions;
 	actions.uniforms = &shader->uniforms;
+	int blend_mode = CANVAS_BLEND_MODE_MIX;
+	if (new_mode == RSE::SHADER_CANVAS_ITEM) {
+		actions.render_mode_values["blend_mix"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_MIX);
+		actions.render_mode_values["blend_add"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_ADD);
+		actions.render_mode_values["blend_sub"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_SUB);
+		actions.render_mode_values["blend_mul"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_MUL);
+		actions.render_mode_values["blend_premul_alpha"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_PREMULT_ALPHA);
+		actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_mode, CANVAS_BLEND_MODE_DISABLED);
+	}
 	ShaderCompiler::GeneratedCode gen_code;
 
 	Error err = MaterialStorage::get_singleton()->dummy_compiler.compile(new_mode, p_code, &actions, "", gen_code);
 	ERR_FAIL_COND_MSG(err != OK, "Shader compilation failed.");
+	shader->canvas_blend_mode = CanvasBlendMode(blend_mode);
+}
+
+MaterialStorage::CanvasBlendMode MaterialStorage::material_get_canvas_blend_mode(RID p_material) const {
+	const DummyMaterial *material = material_owner.get_or_null(p_material);
+	if (material == nullptr) {
+		return CANVAS_BLEND_MODE_MIX;
+	}
+	const DummyShader *shader = shader_owner.get_or_null(material->shader);
+	return shader ? shader->canvas_blend_mode : CANVAS_BLEND_MODE_MIX;
 }
 
 void MaterialStorage::get_shader_parameter_list(RID p_shader, List<PropertyInfo> *p_param_list) const {

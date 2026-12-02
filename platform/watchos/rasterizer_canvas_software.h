@@ -35,11 +35,14 @@
 
 #include "core/templates/hash_map.h"
 #include "servers/rendering/dummy/rasterizer_canvas_dummy.h"
+#include "servers/rendering/dummy/storage/material_storage.h"
 
 // Rasterizes canvas items on the CPU into a render target.
 // Supports rects (including text), nine-patches, primitives, polygons, 2D meshes and multimeshes,
 // with clipping, modulation, alpha blending and nearest/linear filtering.
-// Materials, shaders, lights, GPU particles and canvas groups are not supported yet.
+// Materials only contribute their blend mode (blend_* render modes, as set by CanvasItemMaterial).
+// Canvas groups are drawn into an offscreen buffer and composited with the group's modulate and blend mode
+// (no blur, mipmaps or custom group shaders). Shader code, lights and GPU particles are not supported yet.
 //
 // Drawing is deferred until all canvases of a render target have been submitted for the frame.
 // Each item is then compared with the previous frame, and only the areas that changed are
@@ -65,10 +68,13 @@ class RasterizerCanvasSoftware : public RasterizerCanvasDummy {
 	};
 	HashMap<RID, LocalVector<MeshSurfaceCache>> mesh_cache;
 
+	using BlendMode = RendererDummy::MaterialStorage::CanvasBlendMode;
+
 	struct Target {
 		SoftwareImage *image = nullptr;
 		Rect2i clip;
 		bool transparent = false;
+		BlendMode blend = BlendMode::CANVAS_BLEND_MODE_MIX;
 	};
 
 	struct Sampler {
@@ -96,6 +102,9 @@ class RasterizerCanvasSoftware : public RasterizerCanvasDummy {
 		bool ignores_clip = false;
 		bool linear = true;
 		bool repeat = false;
+		BlendMode blend = BlendMode::CANVAS_BLEND_MODE_MIX;
+		// Set on the first item of a canvas group: the group's item, which ends the group and composites it.
+		const Item *group_owner = nullptr;
 		uint64_t hash = 0;
 	};
 
@@ -125,6 +134,8 @@ class RasterizerCanvasSoftware : public RasterizerCanvasDummy {
 		bool transparent = false;
 	};
 	HashMap<RID, RenderTargetState> render_target_states;
+	// The offscreen buffer canvas groups are drawn into (premultiplied alpha), the size of the render target.
+	SoftwareImage group_image;
 
 	void _draw_triangle(const Target &p_target, const Vertex &p_v0, const Vertex &p_v1, const Vertex &p_v2, const Sampler &p_sampler);
 	void _draw_line(const Target &p_target, const Vertex &p_from, const Vertex &p_to, const Sampler &p_sampler);
@@ -135,6 +146,8 @@ class RasterizerCanvasSoftware : public RasterizerCanvasDummy {
 	void _draw_primitives(const Target &p_target, const Transform2D &p_xform, RSE::PrimitiveType p_primitive, const Primitives &p_primitives, const Color &p_modulate, const Sampler &p_sampler);
 	void _draw_mesh(const Target &p_target, const Transform2D &p_xform, RID p_mesh, const Color &p_modulate, const Sampler &p_sampler);
 	void _draw_item(SoftwareImage &p_image, bool p_transparent, const DrawRecord &p_record, const Rect2i &p_limit);
+	// Blends the canvas group drawn into group_image over p_image within p_rect, with the group's modulate and blend mode.
+	void _composite_group(SoftwareImage &p_image, bool p_transparent, const DrawRecord &p_owner, const Rect2i &p_rect);
 
 	uint64_t _hash_record(const DrawRecord &p_record) const;
 	void _begin_frame(RID p_render_target);
