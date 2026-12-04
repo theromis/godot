@@ -39,6 +39,7 @@
 class OS_WatchOS : public OS_Unix {
 private:
 	MainLoop *main_loop = nullptr;
+	class WatchInAppPurchase *in_app_purchase = nullptr;
 
 	AudioDriverWatchOS audio_driver;
 

@@ -31,3 +31,4 @@
 #pragma once
 
 #import "godot_engine_watchos.h"
+#import "store_watchos.h"

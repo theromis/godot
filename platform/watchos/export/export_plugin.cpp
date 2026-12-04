@@ -58,6 +58,8 @@ void EditorExportPlatformWatchOS::get_export_options(List<ExportOption> *r_optio
 	EditorExportPlatformAppleEmbedded::get_export_options(r_options);
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/min_watchos_version"), get_minimum_deployment_target()));
+	// The bundle identifier of the iOS app this watch app ships in. Empty makes a standalone (watch-only) app.
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/companion_bundle_identifier", PROPERTY_HINT_PLACEHOLDER_TEXT, "com.example.game"), ""));
 }
 
 void EditorExportPlatformWatchOS::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
@@ -204,9 +206,17 @@ String EditorExportPlatformWatchOS::_process_config_file_line(const Ref<EditorEx
 	} else if (p_line.contains("$accessory_tracking_usage_description")) {
 		strnew += p_line.replace("$accessory_tracking_usage_description", "") + "\n";
 
-		// Info.plist additional content, prefixed with the keys that make this a standalone watchOS app
+		// Info.plist additional content, prefixed with the keys that make this a watchOS app (standalone, or a companion app's)
 	} else if (p_line.contains("$additional_plist_content")) {
-		strnew += "\t<key>WKApplication</key>\n\t<true/>\n\t<key>WKWatchOnly</key>\n\t<true/>\n";
+		strnew += "\t<key>WKApplication</key>\n\t<true/>\n";
+		String companion = p_preset->get("application/companion_bundle_identifier");
+		if (companion.is_empty()) {
+			strnew += "\t<key>WKWatchOnly</key>\n\t<true/>\n";
+		} else {
+			// Shipped inside an iOS app, but it still runs without the iPhone nearby.
+			strnew += "\t<key>WKCompanionAppBundleIdentifier</key>\n\t<string>" + companion.xml_escape() + "</string>\n";
+			strnew += "\t<key>WKRunsIndependentlyOfCompanionApp</key>\n\t<true/>\n";
+		}
 		strnew += EditorExportPlatformAppleEmbedded::_process_config_file_line(p_preset, p_line, p_config, p_debug, p_code_signing);
 
 		// Apple Embedded common

@@ -55,6 +55,7 @@ final class EngineLoop {
 
 	func start() {
 		guard timer == nil else { return }
+		StoreBridge.install()
 		GDTEngineWatchOS.frameHandler = { frame in
 			MainActor.assumeIsolated {
 				EngineLoop.shared.frame = frame

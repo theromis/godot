@@ -31,9 +31,11 @@
 #import "os_watchos.h"
 
 #import "display_server_watchos.h"
+#import "watch_in_app_purchase.h"
 
 #ifdef WATCHOS_ENABLED
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/logger.h"
 #include "core/os/main_loop.h"
@@ -67,6 +69,9 @@ void OS_WatchOS::initialize_core() {
 
 void OS_WatchOS::initialize() {
 	initialize_core();
+
+	in_app_purchase = memnew(WatchInAppPurchase);
+	Engine::get_singleton()->add_singleton(Engine::Singleton("WatchInAppPurchase", in_app_purchase));
 }
 
 void OS_WatchOS::set_main_loop(MainLoop *p_main_loop) {
@@ -108,6 +113,10 @@ void OS_WatchOS::start() {
 }
 
 void OS_WatchOS::finalize() {
+	if (in_app_purchase) {
+		memdelete(in_app_purchase);
+		in_app_purchase = nullptr;
+	}
 }
 
 String OS_WatchOS::get_name() const {
