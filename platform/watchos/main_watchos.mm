@@ -85,6 +85,7 @@ static void change_to_launch_dir(const char *p_executable_path) {
 	if (err != OK) {
 		return NO;
 	}
+	os->initialize_modules();
 
 	os->start();
 	engine_started = true;

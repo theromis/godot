@@ -61,6 +61,7 @@ private:
 	virtual void finalize() override;
 
 public:
+	void initialize_modules();
 	static OS_WatchOS *get_singleton();
 
 	OS_WatchOS();

@@ -70,7 +70,11 @@ void OS_WatchOS::initialize_core() {
 
 void OS_WatchOS::initialize() {
 	initialize_core();
+}
 
+// The platform's singletons are Objects with bound methods, so they are made once Main::setup has set up StringName
+// and ClassDB (OS::initialize runs before them), as iOS does in OS_AppleEmbedded::initialize_modules.
+void OS_WatchOS::initialize_modules() {
 	in_app_purchase = memnew(WatchInAppPurchase);
 	Engine::get_singleton()->add_singleton(Engine::Singleton("WatchInAppPurchase", in_app_purchase));
 	// iCloud key-value storage, the same singleton the iOS plugin of that name gives (shared with the iPhone app
