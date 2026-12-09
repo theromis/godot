@@ -31,6 +31,7 @@
 #import "os_watchos.h"
 
 #import "display_server_watchos.h"
+#import "cloud_key_value.h"
 #import "watch_in_app_purchase.h"
 
 #ifdef WATCHOS_ENABLED
@@ -72,6 +73,10 @@ void OS_WatchOS::initialize() {
 
 	in_app_purchase = memnew(WatchInAppPurchase);
 	Engine::get_singleton()->add_singleton(Engine::Singleton("WatchInAppPurchase", in_app_purchase));
+	// iCloud key-value storage, the same singleton the iOS plugin of that name gives (shared with the iPhone app
+	// through the ubiquity-kvstore-identifier entitlement).
+	cloud_key_value = memnew(CloudKeyValue);
+	Engine::get_singleton()->add_singleton(Engine::Singleton("CloudKeyValue", cloud_key_value));
 }
 
 void OS_WatchOS::set_main_loop(MainLoop *p_main_loop) {
@@ -113,6 +118,10 @@ void OS_WatchOS::start() {
 }
 
 void OS_WatchOS::finalize() {
+	if (cloud_key_value) {
+		memdelete(cloud_key_value);
+		cloud_key_value = nullptr;
+	}
 	if (in_app_purchase) {
 		memdelete(in_app_purchase);
 		in_app_purchase = nullptr;
