@@ -28,7 +28,7 @@ if env["xaudio2"]:
 # Shared Apple platform drivers
 if env["platform"] in ["macos", "ios", "tvos", "visionos", "watchos"]:
     SConscript("apple/SCsub")
-if env["platform"] in ["macos", "ios", "visionos"]:
+if env["platform"] in ["macos", "ios", "tvos", "visionos"]:
     SConscript("coreaudio/SCsub")
 if env["platform"] in ["ios", "tvos", "visionos"]:
     SConscript("apple_embedded/SCsub")
