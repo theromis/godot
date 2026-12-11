@@ -32,36 +32,7 @@
 
 #import "display_server_tvos.h"
 
-#include "drivers/unix/dir_access_unix.h"
-#include "drivers/unix/file_access_unix.h"
-
 #ifdef TVOS_ENABLED
-
-// tvOS apps have no persistent local storage, so `user://` is not available.
-
-class FileAccessUserDataTVOS : public FileAccessUnix {
-	GDSOFTCLASS(FileAccessUserDataTVOS, FileAccessUnix);
-
-protected:
-	virtual String fix_path(const String &p_path) const override { return String(); }
-
-public:
-	virtual Error open_internal(const String &p_path, int p_mode_flags) override {
-		ERR_FAIL_V_MSG(ERR_UNAVAILABLE, vformat("Cannot open '%s': \"user://\" is not available on tvOS. Use OS.get_cache_dir() for files that can be created again.", p_path));
-	}
-};
-
-class DirAccessUserDataTVOS : public DirAccessUnix {
-	GDSOFTCLASS(DirAccessUserDataTVOS, DirAccessUnix);
-
-public:
-	virtual Error change_dir(String p_dir) override { return ERR_UNAVAILABLE; }
-	virtual Error make_dir(String p_dir) override { return ERR_UNAVAILABLE; }
-	virtual bool file_exists(String p_file) override { return false; }
-	virtual bool dir_exists(String p_dir) override { return false; }
-	virtual Error rename(String p_path, String p_new_path) override { return ERR_UNAVAILABLE; }
-	virtual Error remove(String p_path) override { return ERR_UNAVAILABLE; }
-};
 
 OS_TVOS *OS_TVOS::get_singleton() {
 	return (OS_TVOS *)OS_AppleEmbedded::get_singleton();
@@ -76,17 +47,26 @@ OS_TVOS::~OS_TVOS() {}
 
 void OS_TVOS::initialize_core() {
 	OS_AppleEmbedded::initialize_core();
-
-	FileAccess::make_default<FileAccessUserDataTVOS>(FileAccess::ACCESS_USERDATA);
-	DirAccess::make_default<DirAccessUserDataTVOS>(DirAccess::ACCESS_USERDATA);
 }
 
 String OS_TVOS::get_name() const {
 	return "tvOS";
 }
 
+// tvOS apps cannot write to Documents, and their only local storage is the
+// Caches folder, which the system can purge when the device runs low on
+// space. `user://` lives there, so `is_userfs_persistent()` is false: keep
+// data that must last in iCloud as well (Apple's guidance for tvOS).
 String OS_TVOS::get_user_data_dir(const String &p_user_dir) const {
-	return String();
+	static String ret;
+	if (ret.is_empty()) {
+		NSArray *paths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+		if (paths && [paths count] >= 1) {
+			ret.append_utf8([[paths firstObject] UTF8String]);
+			ret = ret.path_join("user");
+		}
+	}
+	return ret;
 }
 
 bool OS_TVOS::is_userfs_persistent() const {
