@@ -452,6 +452,11 @@ static const float earth_gravity = 9.80665;
 
 - (void)touchesBegan:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
+#ifdef TVOS_ENABLED
+		if (touch.type == UITouchTypeIndirect) {
+			continue; // The Siri Remote's surface is a stick on tvOS (GDTViewController).
+		}
+#endif
 		int tid = [self getTouchIDForTouch:touch];
 		ERR_FAIL_COND(tid == -1);
 		CGPoint touchPoint = [touch locationInView:self];
@@ -464,6 +469,11 @@ static const float earth_gravity = 9.80665;
 
 - (void)touchesMoved:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
+#ifdef TVOS_ENABLED
+		if (touch.type == UITouchTypeIndirect) {
+			continue; // The Siri Remote's surface is a stick on tvOS (GDTViewController).
+		}
+#endif
 		int tid = [self getTouchIDForTouch:touch];
 		ERR_FAIL_COND(tid == -1);
 		CGPoint touchPoint = [touch locationInView:self];
@@ -487,6 +497,11 @@ static const float earth_gravity = 9.80665;
 
 - (void)touchesEnded:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
+#ifdef TVOS_ENABLED
+		if (touch.type == UITouchTypeIndirect) {
+			continue; // The Siri Remote's surface is a stick on tvOS (GDTViewController).
+		}
+#endif
 		int tid = [self getTouchIDForTouch:touch];
 		ERR_FAIL_COND(tid == -1);
 		CGPoint touchPoint = [touch locationInView:self];
@@ -497,6 +512,11 @@ static const float earth_gravity = 9.80665;
 
 - (void)touchesCancelled:(NSSet *)touches withEvent:(UIEvent *)event {
 	for (UITouch *touch in touches) {
+#ifdef TVOS_ENABLED
+		if (touch.type == UITouchTypeIndirect) {
+			continue; // The Siri Remote's surface is a stick on tvOS (GDTViewController).
+		}
+#endif
 		int tid = [self getTouchIDForTouch:touch];
 		ERR_FAIL_COND(tid == -1);
 		DisplayServerAppleEmbedded::get_singleton()->touches_canceled(tid);

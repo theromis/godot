@@ -31,6 +31,7 @@
 #import "godot_view_controller.h"
 
 #include "core/config/project_settings.h"
+#include "core/input/input.h"
 #import "drivers/apple_embedded/display_server_apple_embedded.h"
 #import "drivers/apple_embedded/godot_keyboard_input_view.h"
 #import "drivers/apple_embedded/godot_view_apple_embedded.h"
@@ -247,11 +248,81 @@ static bool _menu_press_quits(NSSet<UIPress *> *p_presses) {
 	[self observeKeyboard];
 #endif
 	[self displayLoadingOverlay];
+#ifdef TVOS_ENABLED
+	[self setupRemoteStick];
+#endif
 
 #ifndef TVOS_ENABLED
 	[self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
 #endif
 }
+
+#ifdef TVOS_ENABLED
+// The Siri Remote's touch surface as a joypad's left stick, on its own device
+// (-3), so games can read it with joystick actions (a slingshot pull, walking)
+// while its clicks stay keys. GCMicroGamepad reports the surface relative to
+// where the finger came down; a lift brings the stick back to zero. Touches
+// from the remote never reach the game as screen touches (see GDTView).
+static const int REMOTE_STICK_DEVICE = -3;
+static float remote_stick_last[2] = { 0.0f, 0.0f };
+
+static void _send_remote_stick(float p_x, float p_y) {
+	Input *input = Input::get_singleton();
+	if (input == nullptr) {
+		return;
+	}
+	const JoyAxis axes[2] = { JoyAxis::LEFT_X, JoyAxis::LEFT_Y };
+	const float values[2] = { p_x, p_y };
+	for (int i = 0; i < 2; i++) {
+		if (values[i] == remote_stick_last[i]) {
+			continue;
+		}
+		Ref<InputEventJoypadMotion> motion;
+		motion.instantiate();
+		motion->set_device(REMOTE_STICK_DEVICE);
+		motion->set_axis(axes[i]);
+		motion->set_axis_value(values[i]);
+		input->parse_input_event(motion);
+		remote_stick_last[i] = values[i];
+	}
+}
+
+- (void)setupRemoteStick {
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(remoteControllersChanged:) name:GCControllerDidConnectNotification object:nil];
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(remoteControllersChanged:) name:GCControllerDidDisconnectNotification object:nil];
+	// A touch watcher backs the lift, so a missed zero from the remote never leaves the stick held.
+	UILongPressGestureRecognizer *watcher = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(remoteTouchWatched:)];
+	watcher.minimumPressDuration = 0;
+	watcher.cancelsTouchesInView = NO;
+	watcher.allowedTouchTypes = @[ @(UITouchTypeIndirect) ];
+	[self.view addGestureRecognizer:watcher];
+	[self attachRemoteStick];
+}
+
+- (void)remoteControllersChanged:(NSNotification *)notification {
+	_send_remote_stick(0.0f, 0.0f);
+	[self attachRemoteStick];
+}
+
+- (void)attachRemoteStick {
+	for (GCController *controller in [GCController controllers]) {
+		GCMicroGamepad *pad = controller.microGamepad;
+		if (pad == nil || controller.extendedGamepad != nil) {
+			continue; // The Siri Remote has a micro gamepad only; full gamepads come through SDL.
+		}
+		pad.reportsAbsoluteDpadValues = NO;
+		pad.dpad.valueChangedHandler = ^(GCControllerDirectionPad *dpad, float x_value, float y_value) {
+			_send_remote_stick(x_value, -y_value);
+		};
+	}
+}
+
+- (void)remoteTouchWatched:(UILongPressGestureRecognizer *)recognizer {
+	if (recognizer.state == UIGestureRecognizerStateEnded || recognizer.state == UIGestureRecognizerStateCancelled || recognizer.state == UIGestureRecognizerStateFailed) {
+		_send_remote_stick(0.0f, 0.0f);
+	}
+}
+#endif
 
 - (void)viewDidAppear:(BOOL)animated {
 	[super viewDidAppear:animated];
