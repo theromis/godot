@@ -154,6 +154,32 @@ Error EditorExportPlatformTVOS::_export_icons(const Ref<EditorExportPreset> &p_p
 			add_message(EXPORT_MESSAGE_ERROR, TTR("Export Icons"), vformat(TTR("Invalid icon (%s): '%s'."), p_key, p_icon_path));
 			return ERR_UNCONFIGURED;
 		}
+		if (img->get_width() * p_height != img->get_height() * p_width) {
+			// tvOS images are wide (5:3 app icons, 8:3 Top Shelf) and the usual source is a
+			// square app icon: scale it to fit, keeping its aspect ratio, and center it on the
+			// boot splash color (transparent for layers that may be transparent).
+			if (p_warn_on_resize) {
+				add_message(EXPORT_MESSAGE_WARNING, TTR("Export Icons"), vformat(TTR("Icon (%s): '%s' has incorrect size %s; it was fitted into %s without changing its aspect ratio."), p_key, p_icon_path, img->get_size(), Vector2i(p_width, p_height)));
+			}
+			const float scale = MIN((float)p_width / img->get_width(), (float)p_height / img->get_height());
+			const int fit_width = MAX(1, (int)Math::round(img->get_width() * scale));
+			const int fit_height = MAX(1, (int)Math::round(img->get_height() * scale));
+			img->convert(Image::FORMAT_RGBA8);
+			img->resize(fit_width, fit_height, interpolation);
+			Ref<Image> canvas = Image::create_empty(p_width, p_height, false, Image::FORMAT_RGBA8);
+			canvas->fill(p_force_opaque ? boot_bg_color : Color(0, 0, 0, 0));
+			canvas->blend_rect(img, Rect2i(Point2i(), img->get_size()), Point2i((p_width - fit_width) / 2, (p_height - fit_height) / 2));
+			img = canvas;
+			if (p_force_opaque) {
+				// The fitted image may still have transparent parts: flatten it on the background.
+				Ref<Image> opaque = Image::create_empty(p_width, p_height, false, Image::FORMAT_RGB8);
+				opaque->fill(boot_bg_color);
+				opaque->convert(Image::FORMAT_RGBA8);
+				opaque->blend_rect(img, Rect2i(Point2i(), img->get_size()), Point2i());
+				opaque->convert(Image::FORMAT_RGB8);
+				img = opaque;
+			}
+		}
 		if (p_force_opaque && img->detect_alpha() != Image::ALPHA_NONE) {
 			if (p_warn_on_resize) {
 				add_message(EXPORT_MESSAGE_WARNING, TTR("Export Icons"), vformat(TTR("Icon (%s) must be opaque."), p_key));
@@ -365,7 +391,7 @@ Error EditorExportPlatformTVOS::_export_icons(const Ref<EditorExportPreset> &p_p
 	}
 
 	for (const TopShelfInfo &top_shelf : top_shelves) {
-		Error err = build_flat_imageset(p_iconset_dir.path_join(top_shelf.dir_name), top_shelf.preset_key, top_shelf.png_base, top_shelf.width, top_shelf.height, true, false);
+		Error err = build_flat_imageset(p_iconset_dir.path_join(top_shelf.dir_name), top_shelf.preset_key, top_shelf.png_base, top_shelf.width, top_shelf.height, true, true);
 		if (err != OK) {
 			return err;
 		}
