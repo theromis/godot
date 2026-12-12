@@ -170,6 +170,7 @@ bool VisionOSXRInterface::initialize() {
 	// CompositorServices
 	if (cs.enabled) {
 		cs.initialize(xr_server);
+		rt.set_view_count(cp_layer_renderer_properties_get_view_count(cp_layer_renderer_get_properties(cs.layer_renderer)));
 
 		// RenderThread
 		rendering_server = RenderingServer::get_singleton();
@@ -331,6 +332,7 @@ void VisionOSXRInterface::RenderThread::uninitialize() {
 void VisionOSXRInterface::update_layer_renderer(cp_layer_renderer_t p_layer_renderer, cp_layer_renderer_capabilities_t p_layer_renderer_capabilities) {
 	cs.layer_renderer = p_layer_renderer;
 	cs.layer_renderer_capabilities = p_layer_renderer_capabilities;
+	rt.set_view_count(cp_layer_renderer_properties_get_view_count(cp_layer_renderer_get_properties(cs.layer_renderer)));
 
 	float minimum_supported_near_plane = cp_layer_renderer_capabilities_supported_minimum_near_plane_distance(cs.layer_renderer_capabilities);
 	rendering_server->call_on_render_thread(callable_mp(&rt, &RenderThread::set_minimum_supported_near_plane).bind(minimum_supported_near_plane));
@@ -690,7 +692,7 @@ TypedArray<Projection> VisionOSXRInterface::get_camera_projections(const StringN
 		world_scale_correction.make_scale(Vector3(1, 1, world_scale));
 		world_scale_correction = reverse_z.inverse() * world_scale_correction * reverse_z;
 
-		for (uint32_t v = 0; v < 2; v++) {
+		for (uint32_t v = 0; v < rt.get_view_count(); v++) {
 			Projection view_projection = rt.get_view_projection(v);
 			ret.push_back(normalized_depth_correction * world_scale_correction * view_projection);
 		}
@@ -718,7 +720,7 @@ TypedArray<Transform3D> VisionOSXRInterface::get_camera_offsets(const StringName
 
 		float world_scale = xr_server->get_world_scale();
 
-		for (uint32_t v = 0; v < 2; v++) {
+		for (uint32_t v = 0; v < rt.get_view_count(); v++) {
 			Transform3D offset = rt.get_view_offset(v);
 			offset.origin *= world_scale;
 			ret.push_back(offset);
@@ -791,7 +793,12 @@ Transform3D VisionOSXRInterface::RenderThread::get_view_offset(uint32_t p_view) 
 
 uint32_t VisionOSXRInterface::RenderThread::get_view_count() {
 	// No need for ERR_NOT_ON_RENDER_THREAD
-	return 2;
+	return view_count.get();
+}
+
+void VisionOSXRInterface::RenderThread::set_view_count(uint32_t p_view_count) {
+	// No need for ERR_NOT_ON_RENDER_THREAD
+	view_count.set(CLAMP(p_view_count, 1u, 2u));
 }
 
 Transform3D VisionOSXRInterface::RenderThread::get_camera_transform() {
@@ -819,7 +826,7 @@ Transform3D VisionOSXRInterface::RenderThread::get_transform_for_view(uint32_t p
 	XRServer *xr_server = XRServer::get_singleton();
 	ERR_FAIL_NULL_V(xr_server, origin_from_eye);
 	if (initialized) {
-		ERR_FAIL_COND_V(p_view > get_view_count(), origin_from_eye);
+		ERR_FAIL_COND_V(p_view >= get_view_count(), origin_from_eye);
 		ERR_FAIL_NULL_V_MSG(current_drawable, origin_from_eye, "Current drawable is nil, pre_render() has probably not been called, using identity transform.");
 
 		cp_view_t view = cp_drawable_get_view(current_drawable, p_view);
@@ -847,7 +854,7 @@ Projection VisionOSXRInterface::RenderThread::get_projection_for_view(uint32_t p
 		return eye_projection;
 	}
 
-	ERR_FAIL_COND_V(p_view > get_view_count(), eye_projection);
+	ERR_FAIL_COND_V(p_view >= get_view_count(), eye_projection);
 	ERR_FAIL_NULL_V_MSG(current_drawable, eye_projection, "Current drawable is nil, pre_render() has probably not been called.");
 
 	XRServer *xr_server = XRServer::get_singleton();
@@ -973,7 +980,7 @@ void VisionOSXRInterface::RenderThread::pre_render() {
 
 	mutex.lock();
 
-	for (uint32_t v = 0; v < 2; v++) {
+	for (uint32_t v = 0; v < get_view_count(); v++) {
 		simd_float4x4 eye_simd_projection = cp_drawable_compute_projection(current_drawable, cp_axis_direction_convention_right_up_forward, v);
 		view_projections[v] = MTL::simd_to_projection(eye_simd_projection);
 
