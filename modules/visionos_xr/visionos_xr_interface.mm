@@ -682,19 +682,15 @@ TypedArray<Projection> VisionOSXRInterface::get_camera_projections(const StringN
 		normalized_depth_correction.set_depth_correction(false, false, true);
 		normalized_depth_correction = normalized_depth_correction.inverse();
 
-		// Correct depth by world_scale
-		Projection reverse_z;
-		real_t *m = &reverse_z.columns[0][0];
-		m[10] = -1.0;
-		m[14] = 1.0;
-
+		// Compositor Services projections take eye space positions in meters, the camera works in
+		// world units (meters * world_scale). P * (v / world_scale, 1) is P * (v, world_scale) in
+		// homogeneous coordinates, so scale the w of the input instead of the output depth.
 		Projection world_scale_correction;
-		world_scale_correction.make_scale(Vector3(1, 1, world_scale));
-		world_scale_correction = reverse_z.inverse() * world_scale_correction * reverse_z;
+		world_scale_correction.columns[3][3] = world_scale;
 
 		for (uint32_t v = 0; v < rt.get_view_count(); v++) {
 			Projection view_projection = rt.get_view_projection(v);
-			ret.push_back(normalized_depth_correction * world_scale_correction * view_projection);
+			ret.push_back(normalized_depth_correction * view_projection * world_scale_correction);
 		}
 	}
 
@@ -875,16 +871,11 @@ Projection VisionOSXRInterface::RenderThread::get_projection_for_view(uint32_t p
 	Projection normalized_depth_correction;
 	normalized_depth_correction.set_depth_correction(false, false, true);
 
-	// Correct depth by world_scale
-	Projection reverse_z;
-	real_t *m = &reverse_z.columns[0][0];
-	m[10] = -1.0;
-	m[14] = 1.0;
-
+	// Eye space in meters versus world units, see get_camera_projections().
 	Projection world_scale_correction;
-	world_scale_correction.make_scale(Vector3(1, 1, world_scale));
+	world_scale_correction.columns[3][3] = world_scale;
 
-	eye_projection = normalized_depth_correction.inverse() * reverse_z.inverse() * world_scale_correction * reverse_z * eye_projection;
+	eye_projection = normalized_depth_correction.inverse() * eye_projection * world_scale_correction;
 	return eye_projection;
 }
 #endif
